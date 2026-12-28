@@ -23,6 +23,8 @@ const ALLOWED_REDIRECTS = [
   "https://pengdigit.github.io/civmc-shops/verify",
   "https://civshops.pengworld.net/verify/",
   "https://civshops.pengworld.net/verify",
+  "https://civjobs.pengworld.net/verify/",
+  "https://civjobs.pengworld.net/verify",
   "http://localhost:5500/verify/",
   "http://127.0.0.1:5500/verify/",
   "http://localhost:5500/civmc-shops/verify/",
