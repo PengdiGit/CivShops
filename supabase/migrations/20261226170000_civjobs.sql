@@ -87,6 +87,15 @@ create table public.job_saves (
   primary key (user_id, target_kind, target_id)
 );
 
+create table public.job_comments (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null references public.jobs(id) on delete cascade,
+  author_id uuid references public.profiles(id) on delete set null,
+  body text not null check (char_length(body) between 1 and 500),
+  created_at timestamptz not null default now()
+);
+create index job_comments_job on public.job_comments(job_id, created_at);
+
 create table public.job_reviews (
   id uuid primary key default gen_random_uuid(),
   application_id uuid not null references public.job_applications(id) on delete cascade,
@@ -113,8 +122,9 @@ alter table public.job_applications enable row level security;
 alter table public.job_services enable row level security;
 alter table public.job_saves enable row level security;
 alter table public.job_reviews enable row level security;
-revoke all on public.job_profiles, public.jobs, public.job_applications, public.job_services, public.job_saves, public.job_reviews from public, anon, authenticated;
-grant all on public.job_profiles, public.jobs, public.job_applications, public.job_services, public.job_saves, public.job_reviews to service_role;
+alter table public.job_comments enable row level security;
+revoke all on public.job_profiles, public.jobs, public.job_applications, public.job_services, public.job_saves, public.job_reviews, public.job_comments from public, anon, authenticated;
+grant all on public.job_profiles, public.jobs, public.job_applications, public.job_services, public.job_saves, public.job_reviews, public.job_comments to service_role;
 
 alter table public.chat_messages
   add column if not exists job_id uuid references public.jobs(id) on delete set null,
@@ -378,6 +388,10 @@ begin
     where x.status = 'open'
       and (v_kind is null or x.kind = v_kind)
       and (v_category is null or x.category = v_category)
+      and (nullif(p_data->>'payment', '') is null or x.payment_method = p_data->>'payment')
+      and (nullif(p_data->>'commission_type', '') is null or x.commission_type = p_data->>'commission_type')
+      and (nullif(p_data->>'min_pay', '') is null or x.pay >= (p_data->>'min_pay')::numeric)
+      and (nullif(p_data->>'max_pay', '') is null or x.pay <= (p_data->>'max_pay')::numeric)
       and (nullif(btrim(coalesce(p_data->>'city','')), '') is null or lower(x.city) = lower(btrim(p_data->>'city')))
       and (
         nullif(btrim(coalesce(p_data->>'q','')), '') is null
@@ -420,7 +434,20 @@ begin
     select coalesce(jsonb_agg(public.civjobs_application_json(x) order by x.created_at desc), '[]'::jsonb) into result
     from public.job_applications x
     where x.job_id = j.id and (j.poster_id = uid or x.worker_id = uid or me.is_head);
-    return jsonb_build_object('job', public.civjobs_job_json(j, uid), 'applications', result);
+    return jsonb_build_object(
+      'job', public.civjobs_job_json(j, uid),
+      'applications', result,
+      'comments', coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'id', c.id,
+          'body', c.body,
+          'created_at', c.created_at,
+          'author', public.civjobs_person(c.author_id),
+          'mine', c.author_id = uid
+        ) order by c.created_at)
+        from public.job_comments c where c.job_id = j.id
+      ), '[]'::jsonb)
+    );
   end if;
 
   if p_action = 'get_service' then
@@ -480,6 +507,19 @@ begin
 
   if public.still_timed_out(me.timed_out, me.timed_out_until) then
     raise exception 'Your account is timed out.';
+  end if;
+
+  if p_action = 'comment' then
+    if not public.is_verified() then raise exception 'Connect Discord and Minecraft to comment.'; end if;
+    select * into j from public.jobs where id = (p_data->>'job_id')::uuid;
+    if not found or not public.civjobs_can_read_job(j.id) or j.status = 'removed' then raise exception 'Job not found.'; end if;
+    v_body := btrim(coalesce(p_data->>'body',''));
+    if char_length(v_body) < 1 or char_length(v_body) > 500 then raise exception 'Write a comment between 1 and 500 characters.'; end if;
+    insert into public.job_comments(job_id, author_id, body) values (j.id, uid, v_body);
+    if j.poster_id is distinct from uid then
+      perform public.civjobs_notify(j.poster_id, j.id, 'New comment', v_name || ' commented on ' || j.title || '.');
+    end if;
+    return jsonb_build_object('ok', true);
   end if;
 
   if p_action = 'save_profile' then
