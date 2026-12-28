@@ -775,21 +775,32 @@ function wireNavMenu() {
     });
   }
 }
-const HEAD_SHARE_KEY = "civshops_head_share";
-function headShareOn() {
-  try { return localStorage.getItem(HEAD_SHARE_KEY) === "1"; } catch (e) { return false; }
-}
-function setHeadShare(on) {
+const LOGIN_SHARE_KEY = "pengworld_login_share";
+const LEGACY_HEAD_SHARE_KEY = "civshops_head_share";
+const LOGIN_SHARE_TEST_IDS = [
+  "c1b50103-210b-4ddf-88ad-51c1f0ba2377",
+  "0356cb03-b7c0-4b8d-8a55-ae415124c0f2"
+];
+function loginShareOn() {
   try {
-    if (on) localStorage.setItem(HEAD_SHARE_KEY, "1");
-    else localStorage.removeItem(HEAD_SHARE_KEY);
+    return localStorage.getItem(LOGIN_SHARE_KEY) === "1" || localStorage.getItem(LEGACY_HEAD_SHARE_KEY) === "1";
+  } catch (e) { return false; }
+}
+function setLoginShare(on) {
+  try {
+    if (on) localStorage.setItem(LOGIN_SHARE_KEY, "1");
+    else localStorage.removeItem(LOGIN_SHARE_KEY);
+    localStorage.removeItem(LEGACY_HEAD_SHARE_KEY);
   } catch (e) {}
+}
+function canShareLogin(profile) {
+  if (!profile || stillTimedOut(profile)) return false;
+  return !!(profile.is_head || LOGIN_SHARE_TEST_IDS.includes(profile.id));
 }
 function authStorageKey() {
   try { return "sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token"; }
   catch (e) { return "sb-auth-token"; }
 }
-/** Shared pengworld.net login. CivShops only uses it for the head admin. */
 function pengworldAuthStorage() {
   const host = typeof location !== "undefined" ? (location.hostname || "") : "";
   const shared = host === "pengworld.net" || host.endsWith(".pengworld.net");
@@ -836,8 +847,11 @@ function pengworldAuthStorage() {
     for (let i = 0; i < n; i++) cookieSet(prefix + key + "." + i, String(value).slice(i * CHUNK, (i + 1) * CHUNK), ttl);
     cookieSet(prefix + key + ".n", String(n), ttl);
   }
+  function impersonating() {
+    try { return typeof isImpersonating === "function" && isImpersonating(); } catch (e) { return false; }
+  }
   window.pengworldWriteSession = function (key, value) {
-    if (!shared || !value) return;
+    if (!shared || !value || impersonating()) return;
     try { writeChunks(key, value); cookieClear(outName); } catch (e) {}
   };
   window.pengworldClearSession = function (key) {
@@ -848,11 +862,12 @@ function pengworldAuthStorage() {
     getItem(key) {
       let local = null;
       try { local = localStorage.getItem(key); } catch (e) {}
-      if (!shared) return local;
+      if (!shared || impersonating()) return local;
       try {
-        if (headShareOn()) {
+        if (loginShareOn()) {
           if (cookieGet(outName) === "1") {
             try { localStorage.removeItem(key); } catch (e) {}
+            setLoginShare(false);
             return null;
           }
           const cookie = readChunks(key);
@@ -863,7 +878,8 @@ function pengworldAuthStorage() {
         } else if (!local && cookieGet(outName) !== "1") {
           const cookie = readChunks(key);
           if (cookie != null) {
-            window._civshopsProvisionalShare = true;
+            window._pengworldProvisionalShare = true;
+            try { localStorage.setItem(key, cookie); } catch (e) {}
             return cookie;
           }
         }
@@ -872,24 +888,28 @@ function pengworldAuthStorage() {
     },
     setItem(key, value) {
       try { localStorage.setItem(key, value); } catch (e) {}
-      if (shared && headShareOn()) {
-        try { writeChunks(key, value); cookieClear(outName); } catch (e) {}
-      }
+      if (!shared || impersonating()) return;
+      try {
+        if (loginShareOn() || readChunks(key) != null) {
+          writeChunks(key, value);
+          cookieClear(outName);
+        }
+      } catch (e) {}
     },
     removeItem(key) {
       try { localStorage.removeItem(key); } catch (e) {}
-      if (shared && headShareOn()) {
+      if (shared && !impersonating() && loginShareOn()) {
         try { clearChunks(key); cookieSet(outName, "1", 60 * 60 * 24 * 400); } catch (e) {}
       }
-      setHeadShare(false);
+      setLoginShare(false);
     }
   };
 }
-async function syncHeadShare(session, profile) {
-  const head = !!(session && profile && profile.is_head && !stillTimedOut(profile));
-  if (head) {
-    setHeadShare(true);
-    window._civshopsProvisionalShare = false;
+async function syncLoginShare(session, profile) {
+  if (typeof isImpersonating === "function" && isImpersonating()) return true;
+  if (session && canShareLogin(profile)) {
+    setLoginShare(true);
+    window._pengworldProvisionalShare = false;
     try {
       const key = authStorageKey();
       const raw = localStorage.getItem(key);
@@ -897,15 +917,29 @@ async function syncHeadShare(session, profile) {
     } catch (e) {}
     return true;
   }
-  if (window._civshopsProvisionalShare) {
-    window._civshopsProvisionalShare = false;
-    setHeadShare(false);
+  if (window._pengworldProvisionalShare) {
+    window._pengworldProvisionalShare = false;
+    setLoginShare(false);
     try { await sb.auth.signOut({ scope: "local" }); } catch (e) {}
     try { localStorage.removeItem(authStorageKey()); } catch (e) {}
     return false;
   }
-  setHeadShare(false);
+  setLoginShare(false);
   return true;
+}
+function watchSharedLogin() {
+  const host = typeof location !== "undefined" ? (location.hostname || "") : "";
+  if (!(host === "pengworld.net" || host.endsWith(".pengworld.net"))) return;
+  function snap() {
+    return String(document.cookie || "").split(";").map(s => s.trim()).filter(s => s.indexOf("pwauth.") === 0).sort().join(";");
+  }
+  let last = snap();
+  document.addEventListener("visibilitychange", () => {
+    const now = snap();
+    if (document.visibilityState !== "visible") { last = now; return; }
+    if (now !== last) location.reload();
+    last = now;
+  });
 }
 let sb;
 try {
@@ -3009,6 +3043,14 @@ async function getSession() {
         return null;
       }
       const session = await getLocalSession();
+      if (session) {
+        const profile = await getProfile(session.user.id);
+        const keepShare = await syncLoginShare(session, profile);
+        if (!keepShare) {
+          _validatedSession = { at: Date.now(), session: null, inflight: null };
+          return null;
+        }
+      }
       _validatedSession = { at: Date.now(), session, inflight: null };
       return session;
     } catch (e) {
@@ -3279,7 +3321,7 @@ async function renderNav() {
     unreadP = countUnreadNotifications(session.user.id).catch(() => 0);
     const profile = await getProfile(session.user.id);
     if (profile && stillTimedOut(profile)) { await kickTimedOut(); return; }
-    const keepShare = await syncHeadShare(session, profile);
+    const keepShare = await syncLoginShare(session, profile);
     if (!keepShare) {
       session = null;
       unreadP = null;
@@ -5924,6 +5966,7 @@ snapPfaBannerCrop();
 
 hydrateIcons();
 
+watchSharedLogin();
 renderNav().catch(e => {
   console.error(e);
   const n = document.getElementById("nav");
