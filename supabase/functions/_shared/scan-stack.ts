@@ -13,18 +13,19 @@ export function oldStackRewrite(amount: number, unit: string | null): { amount: 
   return { amount: n, unit: u };
 }
 
-function sideMatchesScanOrOldRewrite(
+function sideWasRewritten(scanAmount: number, scanUnit: string): boolean {
+  const rewritten = oldStackRewrite(scanAmount, scanUnit);
+  return rewritten.amount !== scanAmount || rewritten.unit !== scanUnit;
+}
+
+function sideMatchesOldClient(
   storedAmount: number,
   storedUnit: string | null,
   scanAmount: number,
   scanUnit: string,
 ): boolean {
-  const storedAmountN = Number(storedAmount);
-  const storedUnitN = normUnit(storedUnit);
-  if (storedAmountN === scanAmount && storedUnitN === scanUnit) return true;
-  const rewritten = oldStackRewrite(scanAmount, scanUnit);
-  if (rewritten.amount === scanAmount && rewritten.unit === scanUnit) return false;
-  return storedAmountN === rewritten.amount && storedUnitN === rewritten.unit;
+  const expected = oldStackRewrite(scanAmount, scanUnit);
+  return Number(storedAmount) === expected.amount && normUnit(storedUnit) === expected.unit;
 }
 
 export type StackTrade = {
@@ -58,11 +59,9 @@ export function unknownMistakenStackMatch(
   normItem: (s: unknown) => string,
 ): boolean {
   if (normItem(stored.want_item) !== scan.inItem || normItem(stored.sell_item) !== scan.outItem) return false;
-  if (!sideMatchesScanOrOldRewrite(stored.want_amount, stored.want_unit, scan.inAmt, scan.inUnit)) return false;
-  if (!sideMatchesScanOrOldRewrite(stored.sell_amount, stored.sell_unit, scan.outAmt, scan.outUnit)) return false;
-  const wantExact = Number(stored.want_amount) === scan.inAmt && normUnit(stored.want_unit) === scan.inUnit;
-  const sellExact = Number(stored.sell_amount) === scan.outAmt && normUnit(stored.sell_unit) === scan.outUnit;
-  if (wantExact && sellExact) return false;
+  if (!sideWasRewritten(scan.inAmt, scan.inUnit) && !sideWasRewritten(scan.outAmt, scan.outUnit)) return false;
+  if (!sideMatchesOldClient(stored.want_amount, stored.want_unit, scan.inAmt, scan.inUnit)) return false;
+  if (!sideMatchesOldClient(stored.sell_amount, stored.sell_unit, scan.outAmt, scan.outUnit)) return false;
   if (scanEnchants && enchantKey(stored.enchants) !== scanEnchants) return false;
   if (scanNotes && normText(stored.notes) !== scanNotes) return false;
   return true;
