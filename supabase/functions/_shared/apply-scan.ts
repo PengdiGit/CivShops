@@ -3,6 +3,7 @@
 // Otherwise the scan upserts an unknown listing in the same volume.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scanItemName } from "./custom-item.ts";
+import { normUnit, oldStackRewrite, unknownMistakenStackMatch } from "./scan-stack.ts";
 
 export const AUTO_STOCK_XZ = 30;
 export const AUTO_STOCK_Y = 10;
@@ -97,10 +98,7 @@ export function normItem(s: unknown): string {
   return scanItemName(s);
 }
 
-export function normUnit(s: unknown): string {
-  const u = String(s ?? "").trim().toLowerCase();
-  return u === "ci" || u === "cs" ? u : "";
-}
+export { normUnit };
 
 export function normText(s: unknown): string {
   return String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -206,6 +204,10 @@ function unknownContentMatch(u: UnknownRow, scan: ScanApply, scanEnchants: strin
   return true;
 }
 
+function mistakenStackMatch(u: UnknownRow, scan: ScanApply, scanEnchants: string, scanNotes: string): boolean {
+  return unknownMistakenStackMatch(u, scan, scanEnchants, scanNotes, enchantKey, normText, normItem);
+}
+
 function makeFingerprint(scan: ScanApply, ench: string): string {
   return [
     scan.inItem,
@@ -281,6 +283,53 @@ async function deleteMatchingUnknowns(admin: Admin, scan: ScanApply, nearX: numb
   if (ids.length) await admin.from("unknown_listings").delete().in("id", ids);
 }
 
+async function deleteMistakenStackUnknowns(
+  admin: Admin,
+  scan: ScanApply,
+  nearX: number,
+  nearZ: number,
+  scanEnchants: string,
+  scanNotes: string,
+  keepId?: number | null,
+) {
+  const wantRewritten = oldStackRewrite(scan.inAmt, scan.inUnit);
+  const sellRewritten = oldStackRewrite(scan.outAmt, scan.outUnit);
+  if (
+    wantRewritten.amount === scan.inAmt && wantRewritten.unit === scan.inUnit &&
+    sellRewritten.amount === scan.outAmt && sellRewritten.unit === scan.outUnit
+  ) return;
+
+  const { data: rows } = await admin
+    .from("unknown_listings")
+    .select("id, want_item, want_amount, want_unit, sell_item, sell_amount, sell_unit, enchants, notes, x, y, z, fingerprint, updated_at, stock, in_stock")
+    .gte("x", nearX - AUTO_STOCK_XZ)
+    .lte("x", nearX + AUTO_STOCK_XZ)
+    .gte("z", nearZ - AUTO_STOCK_XZ)
+    .lte("z", nearZ + AUTO_STOCK_XZ);
+
+  const ids: number[] = [];
+  for (const u of (rows || []) as UnknownRow[]) {
+    if (keepId != null && u.id === keepId) continue;
+    if (!inScanVolume(nearX, scan.blockY, nearZ, u.x, u.z, u.y)) continue;
+    if (!mistakenStackMatch(u, scan, scanEnchants, scanNotes)) continue;
+    ids.push(u.id);
+  }
+  if (ids.length) await admin.from("unknown_listings").delete().in("id", ids);
+}
+
+async function deleteSupersededUnknowns(
+  admin: Admin,
+  scan: ScanApply,
+  nearX: number,
+  nearZ: number,
+  scanEnchants: string,
+  scanNotes: string,
+  keepId?: number | null,
+) {
+  await deleteMatchingUnknowns(admin, scan, nearX, nearZ, scanEnchants, scanNotes);
+  await deleteMistakenStackUnknowns(admin, scan, nearX, nearZ, scanEnchants, scanNotes, keepId);
+}
+
 async function handleUnknown(admin: Admin, scan: ScanApply, missReason: string, scanEnchants: string, scanNotes: string): Promise<ApplyResult> {
   if (!unknownsEnabled() || !liveMode()) {
     return {
@@ -291,6 +340,7 @@ async function handleUnknown(admin: Admin, scan: ScanApply, missReason: string, 
 
   const nearbyKnown = await findNearbyKnownListing(admin, scan);
   if (nearbyKnown) {
+    await deleteMistakenStackUnknowns(admin, scan, scan.blockX, scan.blockZ, scanEnchants, scanNotes);
     return {
       status: 200,
       body: {
@@ -341,6 +391,7 @@ async function handleUnknown(admin: Admin, scan: ScanApply, missReason: string, 
     }
     const sameStock = best.stock === scan.stock && !!best.in_stock === in_stock;
     if (sameStock && nearCands[0].exact) {
+      await deleteMistakenStackUnknowns(admin, scan, scan.blockX, scan.blockZ, scanEnchants, scanNotes, best.id);
       return {
         status: 200,
         body: {
@@ -372,6 +423,7 @@ async function handleUnknown(admin: Admin, scan: ScanApply, missReason: string, 
       updated_at: scan.scanTime,
     }).eq("id", best.id);
     if (uErr) return { status: 400, body: { error: uErr.message } };
+    await deleteMistakenStackUnknowns(admin, scan, scan.blockX, scan.blockZ, scanEnchants, scanNotes, best.id);
     return {
       status: 200,
       body: {
@@ -410,6 +462,7 @@ async function handleUnknown(admin: Admin, scan: ScanApply, missReason: string, 
     .select("id")
     .single();
   if (cErr) return { status: 400, body: { error: cErr.message } };
+  await deleteMistakenStackUnknowns(admin, scan, scan.blockX, scan.blockZ, scanEnchants, scanNotes, created?.id);
   return {
     status: 200,
     body: {
@@ -494,7 +547,7 @@ export async function applyScan(admin: Admin, scan: ScanApply): Promise<ApplyRes
 
   if (best.listing.stock === scan.stock && !!best.listing.in_stock === in_stock) {
     if (isLive && unknownsEnabled()) {
-      await deleteMatchingUnknowns(admin, scan, near.x, near.z, scanEnchants, scanNotes);
+      await deleteSupersededUnknowns(admin, scan, near.x, near.z, scanEnchants, scanNotes);
     }
     return {
       status: 200,
@@ -538,7 +591,7 @@ export async function applyScan(admin: Admin, scan: ScanApply): Promise<ApplyRes
   if (uErr) return { status: 400, body: { error: uErr.message } };
 
   if (unknownsEnabled()) {
-    await deleteMatchingUnknowns(admin, scan, near.x, near.z, scanEnchants, scanNotes);
+    await deleteSupersededUnknowns(admin, scan, near.x, near.z, scanEnchants, scanNotes);
   }
 
   return {
