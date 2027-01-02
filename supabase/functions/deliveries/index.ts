@@ -161,6 +161,16 @@ function listingWantIsDiamond(listing: Record<string, unknown>) {
   return String(listing.want_item || "").trim().toLowerCase() === "diamond";
 }
 
+const PREVIEW_SHOP_VIEWERS = new Set([
+  "8599b941-4c33-4a79-89dc-d82f3d18dabf",
+  "c1b50103-210b-4ddf-88ad-51c1f0ba2377",
+  "0356cb03-b7c0-4b8d-8a55-ae415124c0f2",
+]);
+
+function canSeePreviewShops(me: { id?: string; is_head?: boolean } | null) {
+  return !!(me && (me.is_head || (me.id && PREVIEW_SHOP_VIEWERS.has(me.id))));
+}
+
 /** Reject barter / non-diamond payment and out-of-stock / overstock orders. */
 function assertOrderableListing(
   listing: Record<string, unknown>,
@@ -1864,11 +1874,12 @@ Deno.serve(async (req) => {
       const listingId = String(body.listing_id || "");
       const { data: listing, error: lErr } = await admin
         .from("listings")
-        .select("*, shops(id, owner_id, x, z, delivery_opt_in, name, city)")
+        .select("*, shops(id, owner_id, x, z, delivery_opt_in, name, city, testers_only)")
         .eq("id", listingId)
         .single();
       if (lErr || !listing) return json({ error: "Listing not found." }, 400);
       const shop = listing.shops as Record<string, unknown>;
+      if (shop?.testers_only && !canSeePreviewShops(me)) return json({ error: "Listing not found." }, 400);
       const settings = await getSettings(admin);
       const drop = await resolveDropoff(admin, body, me.id);
       const ownerPrefs = await getOwnerDeliveryPrefs(admin, String(shop.owner_id));
@@ -2086,11 +2097,12 @@ Deno.serve(async (req) => {
         const qty = Math.max(1, Math.floor(Number(row.quantity) || 1));
         const { data: listing, error: lErr } = await admin
           .from("listings")
-          .select("*, shops(id, owner_id, x, z, delivery_opt_in, name, city)")
+          .select("*, shops(id, owner_id, x, z, delivery_opt_in, name, city, testers_only)")
           .eq("id", listingId)
           .single();
         if (lErr || !listing) return json({ error: `Listing not found: ${listingId}` }, 400);
         const shop = listing.shops as Record<string, unknown>;
+        if (shop?.testers_only && !canSeePreviewShops(me)) return json({ error: "Listing not found." }, 400);
         if (!shop?.id) return json({ error: `Shop missing for listing ${listingId}` }, 400);
         const orderErr = assertOrderableListing(listing as Record<string, unknown>, qty);
         if (orderErr) return json({ error: `${orderErr} (listing ${listingId})` }, 400);
@@ -2773,10 +2785,13 @@ Deno.serve(async (req) => {
       const note = String(body.note || "").trim().slice(0, 400);
       const { data: listing, error: lErr } = await admin
         .from("listings")
-        .select("*, shops(id, owner_id, name, city)")
+        .select("*, shops(id, owner_id, name, city, testers_only)")
         .eq("id", listingId)
         .single();
       if (lErr || !listing) return json({ error: "Listing not found." }, 400);
+      if ((listing.shops as { testers_only?: boolean } | null)?.testers_only && !canSeePreviewShops(me)) {
+        return json({ error: "Listing not found." }, 400);
+      }
       if (!listingWantIsDiamond(listing as Record<string, unknown>)) {
         return json({ error: "Only diamond-priced listings can be requested." }, 400);
       }

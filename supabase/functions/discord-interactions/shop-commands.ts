@@ -1510,7 +1510,7 @@ export async function handleShopAutocomplete(admin: Admin, body: Record<string, 
       const rows = await searchShops(admin, q, "");
       choices = rows.slice(0, 25).map((shop) => ({ name: `${shop.name}${shop.city ? ` · ${shop.city}` : ""}`.slice(0, 100), value: String(shop.id) }));
     } else if (focused?.name === "item") {
-      let query = admin.from("listings").select("sell_item, want_item, shops(testers_only)").eq("timed_out", false).limit(80);
+      let query = admin.from("listings").select("sell_item, want_item, shops!inner(testers_only)").eq("timed_out", false).eq("shops.testers_only", false).limit(80);
       if (q) query = query.or(`sell_item.ilike.${like(q)},want_item.ilike.${like(q)}`);
       const { data } = await query;
       const names = new Set<string>();
@@ -1526,7 +1526,7 @@ export async function handleShopAutocomplete(admin: Admin, body: Record<string, 
       const q = String(focused.value || "").toLowerCase();
       choices = modes.filter((mode) => !q || mode.label.toLowerCase().includes(q) || mode.id.includes(q)).slice(0, 25).map((mode) => ({ name: mode.label, value: mode.id }));
     } else if (focused?.name === "listing") {
-      let query = admin.from("listings").select("id, sell_item, sell_amount, want_amount, want_item, shops(name, testers_only)").eq("timed_out", false).eq("in_stock", true).limit(25);
+      let query = admin.from("listings").select("id, sell_item, sell_amount, want_amount, want_item, shops!inner(name, testers_only)").eq("timed_out", false).eq("in_stock", true).eq("shops.testers_only", false).limit(25);
       if (/^\d+$/.test(q)) query = query.eq("id", Number(q));
       else if (q) query = query.ilike("sell_item", like(q));
       const { data } = await query;
@@ -1570,7 +1570,7 @@ export async function handleShopCommand(admin: Admin, body: Record<string, unkno
     if (name === "search") {
       const mode = String(option(body, "mode") || "selling");
       const inStock = option(body, "in_stock");
-      let query = admin.from("listings").select(`${LISTING_FIELDS}, shops(id, name, city, archived, timed_out, testers_only, icon_item, icon_path, is_open)`).eq("timed_out", false).limit(40);
+      let query = admin.from("listings").select(`${LISTING_FIELDS}, shops!inner(id, name, city, archived, timed_out, testers_only, icon_item, icon_path, is_open)`).eq("timed_out", false).eq("shops.testers_only", false).limit(40);
       const item = String(option(body, "item") || "");
       query = mode === "buying" ? query.ilike("want_item", like(item)) : query.ilike("sell_item", like(item));
       if (inStock !== false) query = query.eq("in_stock", true);
@@ -1648,7 +1648,10 @@ export async function handleShopCommand(admin: Admin, body: Record<string, unkno
       const quantity = Math.max(1, Math.floor(Number(option(body, "quantity") || 1)));
       const listing = await getListing(admin, listingId);
       const err = orderableError(listing, quantity);
-      if (err) return message(`${err}\n${listing ? listingUrl(listing.shops as { id?: number; name?: string }, listing.id) : site("/home/")}`);
+      if (err) {
+        const preview = !!(listing && shopIsPreview(listing.shops));
+        return message(`${preview ? "Listing not found." : err}\n${listing && !preview ? listingUrl(listing.shops as { id?: number; name?: string }, listing.id) : site("/home/")}`);
+      }
       const current = await readBasket(admin, profile!.id);
       const existing = current.find((row) => Number(row.listing_id) === listingId);
       if (!existing && current.length >= 40) return message("Basket is too large (max 40 lines).");
@@ -1841,7 +1844,7 @@ export async function handleShopComponent(admin: Admin, body: Record<string, unk
     const values = ((body.data as { values?: string[] })?.values) || [];
     const item = String(values[0] || "");
     const exact = String(item || "").replace(/[%_,]/g, "");
-    const { data, error } = await admin.from("listings").select(`${LISTING_FIELDS}, shops(id, name, city, archived, timed_out, testers_only, icon_item, icon_path, is_open)`).eq("timed_out", false).eq("in_stock", true).or(`sell_item.ilike.${exact},want_item.ilike.${exact}`).limit(40);
+    const { data, error } = await admin.from("listings").select(`${LISTING_FIELDS}, shops!inner(id, name, city, archived, timed_out, testers_only, icon_item, icon_path, is_open)`).eq("timed_out", false).eq("in_stock", true).eq("shops.testers_only", false).or(`sell_item.ilike.${exact},want_item.ilike.${exact}`).limit(40);
     if (error) return message(error.message);
     const mode = marketEnchantModes(exact).find((entry) => entry.id === String(session.payload.enchant || "plain"));
     const rows = (data || []).map((row) => withShop(row as Record<string, unknown>)).filter((row): row is Record<string, unknown> => !!row && !!row.shops && !(row.shops as { archived?: boolean }).archived && !(row.shops as { timed_out?: boolean }).timed_out && !shopIsPreview(row.shops) && (!mode || listingMatchesMode(row, mode)));
