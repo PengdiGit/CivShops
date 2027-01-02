@@ -879,7 +879,7 @@ const GUIDES = [
       <h2 id="does">What a scan does</h2>
       <ul>
         <li>If the listing exists, the stock updates.</li>
-        <li>If nothing matches, CivShops creates an unknown listing. Unknown listings are not fully confirmed. They are deleted after 7 days with no update.</li>
+        <li>If nothing matches, CivShops creates an unknown listing. Unknown listings are not fully confirmed. They are deleted after 21 days with no update.</li>
         <li>A shop owner can replace an unknown listing by adding the real listing on My shops.</li>
       </ul>
       <p>Buyers can hide unknown listings with <b>Exclude unknown listings</b> in Filters. The market includes them by default, and those listings may skew the rate.</p>
