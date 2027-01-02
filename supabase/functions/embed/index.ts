@@ -117,13 +117,13 @@ Deno.serve(async (req) => {
       String(n || "").replace(/[&§][0-9a-fk-or]/gi, "").toLowerCase().replace(/[''"`]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
     const m = slug.match(/-(\d+)$/);
     if (m) {
-      const { data: row } = await admin.from("shops").select("id").eq("id", m[1]).eq("archived", false).maybeSingle();
+      const { data: row } = await admin.from("shops").select("id").eq("id", m[1]).eq("archived", false).eq("testers_only", false).maybeSingle();
       if (row) id = Number(row.id);
     }
     if (!Number.isFinite(id)) {
       const list: { id: number; name: string }[] = [];
       for (let from = 0; ; from += 1000) {
-        const { data: rows } = await admin.from("shops").select("id, name").eq("archived", false).order("id").range(from, from + 999);
+        const { data: rows } = await admin.from("shops").select("id, name").eq("archived", false).eq("testers_only", false).order("id").range(from, from + 999);
         const batch = rows || [];
         list.push(...batch);
         if (batch.length < 1000) break;
@@ -140,7 +140,7 @@ Deno.serve(async (req) => {
 
   const { data: s } = await admin
     .from("shops")
-    .select("id, name, styled_name, description, city, nation, icon_item, icon_path, x, z, archived, is_open, timed_out, timed_out_until, owner_id, listings(id), profiles!shops_owner_id_fkey(username, mc_username, timed_out, timed_out_until)")
+    .select("id, name, styled_name, description, city, nation, icon_item, icon_path, x, z, archived, is_open, timed_out, timed_out_until, testers_only, owner_id, listings(id), profiles!shops_owner_id_fkey(username, mc_username, timed_out, timed_out_until)")
     .eq("id", id)
     .maybeSingle();
 
@@ -148,7 +148,7 @@ Deno.serve(async (req) => {
     | { username?: string; mc_username?: string; timed_out?: boolean; timed_out_until?: string | null }
     | null
     | undefined;
-  if (!s || s.archived || s.is_open === false || stillOut(s) || stillOut(owner || null)) {
+  if (!s || s.archived || s.is_open === false || s.testers_only || stillOut(s) || stillOut(owner || null)) {
     return respond({ ...defaultEmbed(), title: "Shop not found · CivShops", description: "That shop doesn't exist or isn't available.", url: SITE + "/home/" }, 404);
   }
 
