@@ -403,6 +403,15 @@ async function resolveShopIdFromSlug(slug) {
   return null;
 }
 
+function shopDescriptionHtml(raw) {
+  const html = mcText(raw);
+  if (!String(raw || "").includes("open a ticket in the discord")) return html;
+  return html.replace(
+    /the discord/g,
+    '<a href="https://discord.com/invite/cNHvQb567c" target="_blank" rel="noopener noreferrer">the discord</a>'
+  );
+}
+
 async function load() {
   if (!shopId && shopSlugParam) {
     shopId = await resolveShopIdFromSlug(shopSlugParam);
@@ -454,7 +463,7 @@ async function load() {
   document.getElementById("shopicon").innerHTML = shopIcon(s, "hero");
   const dEl = document.getElementById("desc");
   dEl.hidden = !s.description;
-  dEl.innerHTML = s.description ? mcText(s.description) : "";
+  dEl.innerHTML = s.description ? shopDescriptionHtml(s.description) : "";
 
   allListings = sortListingsOwnerOrder(s.listings || [], s);
   // If Find landed without listing=, prefer the best matching listing for highlight

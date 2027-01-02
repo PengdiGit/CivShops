@@ -18,7 +18,7 @@ type EmbedField = { name: string; value: string; inline?: boolean };
 type EmbedExtra = { thumbnail?: string; image?: string; footer?: string; author?: string; authorIcon?: string };
 type Rendered = { embed?: Record<string, unknown>; embeds?: Record<string, unknown>[]; components: unknown[] };
 
-const SHOP_FIELDS = "id, name, styled_name, city, nation, x, z, is_open, archived, timed_out, description, hours, find_note, transit_note, icon_item, icon_path, sale_name, sale_percent, sale_label, sale_active, delivery_opt_in, owner_id, profiles!shops_owner_id_fkey(username, mc_username, avatar_path)";
+const SHOP_FIELDS = "id, name, styled_name, city, nation, x, z, is_open, archived, timed_out, testers_only, description, hours, find_note, transit_note, icon_item, icon_path, sale_name, sale_percent, sale_label, sale_active, delivery_opt_in, owner_id, profiles!shops_owner_id_fkey(username, mc_username, avatar_path)";
 const LISTING_FIELDS = "id, shop_id, sell_item, sell_amount, sell_unit, want_item, want_amount, want_unit, stock, in_stock, enchants, notes, group_name, timed_out, sale_orig_want_amount";
 const ITEM_ALIAS: Record<string, string> = {
   essence: "ender eye",
@@ -907,7 +907,7 @@ async function enchantedMarketRows(admin: Admin, item: string, mode: EnchantMode
   const exact = item.replace(/[%_,]/g, "");
   const [{ data: listings }, { data: shops }, { data: unknown }] = await Promise.all([
     admin.from("listings").select("shop_id, sell_item, sell_amount, sell_unit, want_item, want_amount, want_unit, in_stock, timed_out, enchants").eq("timed_out", false).eq("in_stock", true).or(`sell_item.ilike.${exact},want_item.ilike.${exact}`).limit(400),
-    admin.from("shops").select("id, archived, timed_out, is_open, owner_id, profiles!shops_owner_id_fkey(timed_out)").eq("archived", false).eq("timed_out", false).eq("is_open", true),
+    admin.from("shops").select("id, archived, timed_out, is_open, testers_only, owner_id, profiles!shops_owner_id_fkey(timed_out)").eq("archived", false).eq("timed_out", false).eq("is_open", true).eq("testers_only", false),
     admin.from("unknown_listings").select("id, sell_item, sell_amount, sell_unit, want_item, want_amount, want_unit, in_stock, enchants").or(`sell_item.ilike.${exact},want_item.ilike.${exact}`).limit(2000),
   ]);
   const open = new Set((shops || []).filter((shop) => {
@@ -1057,7 +1057,7 @@ function renderOrders(rows: Array<Record<string, unknown>>, page: number, sessio
 }
 
 async function searchShops(admin: Admin, query: string, city: string) {
-  let q = admin.from("shops").select(SHOP_FIELDS).eq("archived", false).eq("timed_out", false).order("name").limit(40);
+  let q = admin.from("shops").select(SHOP_FIELDS).eq("archived", false).eq("timed_out", false).eq("testers_only", false).order("name").limit(40);
   if (query) q = q.ilike("name", like(query));
   if (city) q = q.ilike("city", like(city));
   const { data, error } = await q;
@@ -1070,7 +1070,7 @@ async function findShop(admin: Admin, query: string) {
   if (!text) return { shop: null, matches: [] as Array<Record<string, unknown>> };
   if (/^\d+$/.test(text)) {
     const { data } = await admin.from("shops").select(SHOP_FIELDS).eq("id", Number(text)).maybeSingle();
-    const ok = data && !data.archived && !data.timed_out;
+    const ok = data && !data.archived && !data.timed_out && !data.testers_only;
     return { shop: ok ? data : null, matches: ok ? [data] : [] };
   }
   const matches = await searchShops(admin, text, "");
