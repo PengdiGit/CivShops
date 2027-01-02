@@ -63,7 +63,7 @@ const body = document.getElementById("body");
   if (error) { setMsg(msg, error.message, "err"); return; }
   if (!u) {
     setMsg(msg, "This unknown listing is gone (claimed or expired).", "err");
-    body.innerHTML = emptyState("Unknown listings disappear after 7 days without new scans, or when a real shop listing matches.", "../home/", "Back to Find");
+    body.innerHTML = emptyState("Unknown listings disappear after 21 days without new scans, or when a real shop listing matches.", "../home/", "Back to Find");
     return;
   }
 

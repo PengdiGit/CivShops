@@ -7,7 +7,7 @@ import { normUnit, oldStackRewrite, unknownMistakenStackMatch } from "./scan-sta
 
 export const AUTO_STOCK_XZ = 30;
 export const AUTO_STOCK_Y = 10;
-export const UNKNOWN_PRUNE_DAYS = 7;
+export const UNKNOWN_PRUNE_DAYS = 21;
 
 export type Admin = ReturnType<typeof createClient>;
 
